@@ -228,9 +228,10 @@ import {
 // ---------------------------------------------------------------------------
 const COLOUR = {
   background: 0x14110c,
-  link: 0xd8cfbc,
-  joint: 0xd97a55,
-  base: 0x5a5348,
+  link: 0xc3c7cd,      // anodised aluminium tube
+  joint: 0x2f343a,     // anthracite joint housings
+  collar: 0xd9a13a,    // safety-yellow collars, the way real cells are marked
+  base: 0x3a3f46,
   target: 0xd97a55,
   trace: 0xa0b287,
   grid: 0x2a251d,
@@ -245,6 +246,8 @@ const canvas = document.getElementById("scene");
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(COLOUR.background);
@@ -265,11 +268,30 @@ scene.add(new THREE.HemisphereLight(0xf4eee1, 0x1a1611, 1.5));
 
 const key = new THREE.DirectionalLight(0xfff2dd, 2.2);
 key.position.set(2.2, 3.4, 1.6);
+key.castShadow = true;
+key.shadow.mapSize.set(2048, 2048);
+key.shadow.camera.near = 0.5;
+key.shadow.camera.far = 12;
+key.shadow.camera.left = -2;
+key.shadow.camera.right = 2;
+key.shadow.camera.top = 2;
+key.shadow.camera.bottom = -2;
+key.shadow.bias = -0.0006;
+key.shadow.radius = 3;
 scene.add(key);
 
 const rim = new THREE.DirectionalLight(0x7f9bd6, 0.7);
 rim.position.set(-2.4, 1.2, -2.0);
 scene.add(rim);
+
+const floor = new THREE.Mesh(
+  new THREE.PlaneGeometry(9, 9),
+  new THREE.ShadowMaterial({ color: 0x000000, opacity: 0.42 })
+);
+floor.rotation.x = -Math.PI / 2;
+floor.position.y = 0.001;
+floor.receiveShadow = true;
+scene.add(floor);
 
 const grid = new THREE.GridHelper(6, 24, COLOUR.grid, COLOUR.grid);
 grid.material.transparent = true;
@@ -297,21 +319,59 @@ const jointMaterial = new THREE.MeshStandardMaterial({ color: COLOUR.joint, roug
 // place each frame, which is cheaper than rebuilding meshes.
 const unitCylinder = new THREE.CylinderGeometry(1, 1, 1, 20, 1, false);
 const jointSphere = new THREE.SphereGeometry(1, 20, 16);
+const collarTorus = new THREE.TorusGeometry(1, 0.18, 8, 28);
 
 const linkMeshes = JOINTS.map(() => {
   const mesh = new THREE.Mesh(unitCylinder, linkMaterial);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
   armGroup.add(mesh);
   return mesh;
 });
 
 const jointMeshes = JOINTS.map(() => {
   const mesh = new THREE.Mesh(jointSphere, jointMaterial);
+  mesh.castShadow = true;
   armGroup.add(mesh);
   return mesh;
 });
 
-const baseMesh = new THREE.Mesh(unitCylinder, new THREE.MeshStandardMaterial({ color: COLOUR.base, roughness: 0.7 }));
+// A collar ring on each joint housing. Real arms bolt their joint caps on and
+// the ring is what you see of that; it also breaks up the plain spheres.
+const collarMaterial = new THREE.MeshStandardMaterial({ color: COLOUR.collar, roughness: 0.5, metalness: 0.2 });
+const collars = JOINTS.map(() => {
+  const mesh = new THREE.Mesh(collarTorus, collarMaterial);
+  mesh.castShadow = true;
+  armGroup.add(mesh);
+  return mesh;
+});
+
+const AXIS_Z = new THREE.Vector3(0, 0, 1);
+
+const baseMesh = new THREE.Mesh(unitCylinder, new THREE.MeshStandardMaterial({ color: COLOUR.base, roughness: 0.62, metalness: 0.3 }));
+baseMesh.castShadow = true;
+baseMesh.receiveShadow = true;
 armGroup.add(baseMesh);
+
+// A bolted-down base flange, the way an arm is actually fixed to a bench.
+const flange = new THREE.Mesh(
+  new THREE.CylinderGeometry(0.135, 0.135, 0.022, 40),
+  new THREE.MeshStandardMaterial({ color: 0x4a5057, roughness: 0.55, metalness: 0.45 })
+);
+flange.position.y = 0.011;
+flange.castShadow = true;
+flange.receiveShadow = true;
+armGroup.add(flange);
+
+const boltGeometry = new THREE.CylinderGeometry(0.011, 0.011, 0.016, 10);
+const boltMaterial = new THREE.MeshStandardMaterial({ color: 0x9aa1a9, roughness: 0.3, metalness: 0.85 });
+for (let i = 0; i < 8; i++) {
+  const angle = (i / 8) * Math.PI * 2;
+  const bolt = new THREE.Mesh(boltGeometry, boltMaterial);
+  bolt.position.set(Math.cos(angle) * 0.108, 0.028, Math.sin(angle) * 0.108);
+  bolt.castShadow = true;
+  armGroup.add(bolt);
+}
 
 const toolMesh = new THREE.Mesh(jointSphere, new THREE.MeshStandardMaterial({ color: 0xf4eee1, roughness: 0.3 }));
 toolMesh.scale.setScalar(0.028);
@@ -637,8 +697,17 @@ function animate() {
     const radius = i === 0 ? 0.052 : 0.042 - i * 0.003;
     placeCylinder(linkMeshes[i], from, to, Math.max(radius, 0.022));
 
+    const jointRadius = i === 0 ? 0.062 : 0.048 - i * 0.003;
     jointMeshes[i].position.set(from[0], from[1], from[2]);
-    jointMeshes[i].scale.setScalar(i === 0 ? 0.062 : 0.048 - i * 0.003);
+    jointMeshes[i].scale.setScalar(jointRadius);
+
+    // The collar sits square to the joint's own axis, so it reads as a cap on
+    // a hinge rather than a ring floating around a ball.
+    const collar = collars[i];
+    collar.position.set(from[0], from[1], from[2]);
+    collar.scale.setScalar(jointRadius * 0.96);
+    const axis = joints[i].axis;
+    collar.quaternion.setFromUnitVectors(AXIS_Z, new THREE.Vector3(axis[0], axis[1], axis[2]).normalize());
   }
 
   toolMesh.position.set(position[0], position[1], position[2]);
@@ -674,6 +743,8 @@ window.addEventListener("resize", () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 });
 
 setFollow(true);
