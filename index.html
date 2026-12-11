@@ -1,0 +1,683 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>6-axis arm — inverse kinematics</title>
+<meta name="description" content="Interactive 6-axis robot arm with damped least-squares inverse kinematics. Drag the target, watch the arm solve it.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='6' fill='%23d97a55'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://unpkg.com">
+<style>
+  :root {
+    --paper: #14110c;
+    --panel: rgba(20, 17, 12, 0.82);
+    --ink: #f4eee1;
+    --ink-2: #b8b0a0;
+    --ink-3: #857e70;
+    --line: rgba(244, 238, 225, 0.16);
+    --clay: #d97a55;
+    --sage: #a0b287;
+    --serif: 'Newsreader', Georgia, serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  html, body {
+    height: 100%;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: var(--mono);
+    overflow: hidden;
+  }
+
+  #scene { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+  #scene:active { cursor: grabbing; }
+
+  .hud {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    display: grid;
+    grid-template-columns: minmax(220px, 260px) 1fr minmax(200px, 240px);
+    grid-template-rows: auto 1fr auto;
+    gap: 16px;
+    padding: 18px;
+  }
+
+  .panel {
+    pointer-events: auto;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 3px;
+    padding: 14px 16px;
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+  }
+
+  .panel h2 {
+    font-family: var(--serif);
+    font-weight: 400;
+    font-size: 1.05rem;
+    letter-spacing: -0.01em;
+    margin-bottom: 10px;
+  }
+
+  .label {
+    font-size: 0.5625rem;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+  }
+
+  .title { grid-column: 1; grid-row: 1; align-self: start; }
+  .title h1 {
+    font-family: var(--serif);
+    font-weight: 400;
+    font-size: 1.35rem;
+    line-height: 1.1;
+    letter-spacing: -0.02em;
+    margin: 4px 0 6px;
+  }
+  .title p { font-size: 0.6875rem; line-height: 1.6; color: var(--ink-2); max-width: 30ch; }
+
+  .controls { grid-column: 3; grid-row: 1; align-self: start; }
+  .controls button {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    width: 100%;
+    font-family: var(--mono);
+    font-size: 0.625rem;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--ink-2);
+    background: transparent;
+    border: 1px solid var(--line);
+    border-radius: 2px;
+    padding: 8px 10px;
+    margin-bottom: 6px;
+    cursor: pointer;
+    transition: color 0.15s, border-color 0.15s, background 0.15s;
+  }
+  .controls button:hover { color: var(--ink); border-color: rgba(244,238,225,0.35); }
+  .controls button[aria-pressed="true"] {
+    color: var(--paper);
+    background: var(--clay);
+    border-color: var(--clay);
+  }
+  .controls button b { font-weight: 500; }
+
+  .readout { grid-column: 1; grid-row: 3; align-self: end; }
+  .readout table { width: 100%; border-collapse: collapse; font-size: 0.6875rem; }
+  .readout td { padding: 3px 0; color: var(--ink-2); }
+  .readout td:last-child { text-align: right; color: var(--ink); font-variant-numeric: tabular-nums; }
+  .readout tr.joint td { color: var(--ink-3); }
+  .readout .rule { height: 1px; background: var(--line); margin: 8px 0; }
+
+  .status {
+    margin-top: 10px;
+    font-size: 0.5625rem;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--sage);
+    min-height: 1.2em;
+  }
+  .status.warn { color: var(--clay); }
+
+  .sliders { grid-column: 3; grid-row: 3; align-self: end; }
+  .slider { display: grid; grid-template-columns: 54px 1fr 44px; gap: 8px; align-items: center; margin-bottom: 5px; }
+  .slider span { font-size: 0.5625rem; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-3); }
+  .slider output { font-size: 0.625rem; text-align: right; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  .slider input { width: 100%; height: 2px; appearance: none; background: var(--line); border-radius: 2px; cursor: pointer; }
+  .slider input::-webkit-slider-thumb {
+    appearance: none; width: 10px; height: 10px; border-radius: 50%;
+    background: var(--clay); cursor: grab;
+  }
+  .slider input::-moz-range-thumb {
+    width: 10px; height: 10px; border: none; border-radius: 50%;
+    background: var(--clay); cursor: grab;
+  }
+
+  .hint {
+    grid-column: 2; grid-row: 3;
+    justify-self: center;
+    align-self: end;
+    font-size: 0.5625rem;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+    text-align: center;
+  }
+
+  @media (max-width: 860px) {
+    .hud { grid-template-columns: 1fr; grid-template-rows: auto 1fr auto auto; gap: 10px; padding: 12px; }
+    .title { grid-column: 1; grid-row: 1; }
+    .title p { display: none; }
+    .controls { grid-column: 1; grid-row: 4; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .controls button { margin: 0; }
+    .readout { grid-column: 1; grid-row: 3; }
+    .sliders, .hint { display: none; }
+  }
+</style>
+</head>
+<body>
+<canvas id="scene"></canvas>
+
+<div class="hud">
+  <section class="panel title">
+    <span class="label">Inverse kinematics</span>
+    <h1>Six-axis arm</h1>
+    <p>Drag the target. The arm solves its joint angles every frame with damped least squares, inside real joint limits.</p>
+  </section>
+
+  <section class="panel controls">
+    <button id="btn-solver" aria-pressed="false"><b>Solver</b> <span>DLS</span></button>
+    <button id="btn-follow" aria-pressed="true"><b>Follow</b> <span>on</span></button>
+    <button id="btn-trace" aria-pressed="false"><b>Trace</b> <span>off</span></button>
+    <button id="btn-workspace" aria-pressed="false"><b>Workspace</b> <span>off</span></button>
+    <button id="btn-sweep" aria-pressed="false"><b>Sweep</b> <span>off</span></button>
+    <button id="btn-reset" aria-pressed="false"><b>Reset</b> <span>pose</span></button>
+  </section>
+
+  <section class="panel readout">
+    <table>
+      <tbody id="joint-rows"></tbody>
+      <tr><td colspan="2"><div class="rule"></div></td></tr>
+      <tr><td>Error</td><td id="v-error">–</td></tr>
+      <tr><td>Manipulability</td><td id="v-dexterity">–</td></tr>
+      <tr><td>Iterations</td><td id="v-iterations">–</td></tr>
+    </table>
+    <div class="status" id="status">solved</div>
+  </section>
+
+  <section class="panel sliders" id="slider-panel"></section>
+
+  <div class="hint">drag to orbit · drag the ball to move the target · scroll to zoom</div>
+</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+
+import {
+  JOINTS,
+  LIMITS,
+  forward,
+  solveDLS,
+  solveCCD,
+  manipulability,
+  homePose,
+  radToDeg,
+  degToRad,
+  reach,
+} from "./ik.js";
+
+// ---------------------------------------------------------------------------
+// Palette, matching the rest of the portfolio
+// ---------------------------------------------------------------------------
+const COLOUR = {
+  background: 0x14110c,
+  link: 0xd8cfbc,
+  joint: 0xd97a55,
+  base: 0x5a5348,
+  target: 0xd97a55,
+  trace: 0xa0b287,
+  grid: 0x2a251d,
+};
+
+const MAX_REACH = reach(homePose()) * 0.98;   // keep the target physically reachable
+
+// ---------------------------------------------------------------------------
+// Scene
+// ---------------------------------------------------------------------------
+const canvas = document.getElementById("scene");
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(COLOUR.background);
+scene.fog = new THREE.Fog(COLOUR.background, 2.6, 6.5);
+
+const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.05, 100);
+camera.position.set(1.30, 1.00, 1.38);
+
+const controls = new OrbitControls(camera, canvas);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.minDistance = 0.9;
+controls.maxDistance = 5;
+controls.target.set(0.14, 0.64, 0.10);
+controls.maxPolarAngle = Math.PI * 0.52;
+
+scene.add(new THREE.HemisphereLight(0xf4eee1, 0x1a1611, 1.5));
+
+const key = new THREE.DirectionalLight(0xfff2dd, 2.2);
+key.position.set(2.2, 3.4, 1.6);
+scene.add(key);
+
+const rim = new THREE.DirectionalLight(0x7f9bd6, 0.7);
+rim.position.set(-2.4, 1.2, -2.0);
+scene.add(rim);
+
+const grid = new THREE.GridHelper(6, 24, COLOUR.grid, COLOUR.grid);
+grid.material.transparent = true;
+grid.material.opacity = 0.55;
+scene.add(grid);
+
+// ---------------------------------------------------------------------------
+// Arm
+//
+// The kinematics work in a Z-up frame, which is how robot arms are normally
+// described: the base joint spins about Z, the arm reaches up along Z. Three.js
+// is Y-up, so everything arm-shaped lives inside one group rotated -90° about
+// X. Positions stay in arm coordinates everywhere in this file; only the
+// pointer needs converting, and that happens once per drag event.
+// ---------------------------------------------------------------------------
+const armGroup = new THREE.Group();
+armGroup.rotation.x = -Math.PI / 2;
+scene.add(armGroup);
+
+const linkMaterial = new THREE.MeshStandardMaterial({ color: COLOUR.link, roughness: 0.45, metalness: 0.15 });
+const jointMaterial = new THREE.MeshStandardMaterial({ color: COLOUR.joint, roughness: 0.35, metalness: 0.25 });
+
+// One cylinder per joint (the segment from that joint to the next) plus a
+// sphere at every joint. Geometry is built once at unit size and scaled into
+// place each frame, which is cheaper than rebuilding meshes.
+const unitCylinder = new THREE.CylinderGeometry(1, 1, 1, 20, 1, false);
+const jointSphere = new THREE.SphereGeometry(1, 20, 16);
+
+const linkMeshes = JOINTS.map(() => {
+  const mesh = new THREE.Mesh(unitCylinder, linkMaterial);
+  armGroup.add(mesh);
+  return mesh;
+});
+
+const jointMeshes = JOINTS.map(() => {
+  const mesh = new THREE.Mesh(jointSphere, jointMaterial);
+  armGroup.add(mesh);
+  return mesh;
+});
+
+const baseMesh = new THREE.Mesh(unitCylinder, new THREE.MeshStandardMaterial({ color: COLOUR.base, roughness: 0.7 }));
+armGroup.add(baseMesh);
+
+const toolMesh = new THREE.Mesh(jointSphere, new THREE.MeshStandardMaterial({ color: 0xf4eee1, roughness: 0.3 }));
+toolMesh.scale.setScalar(0.028);
+armGroup.add(toolMesh);
+
+const UP = new THREE.Vector3(0, 1, 0);
+const scratchA = new THREE.Vector3();
+const scratchB = new THREE.Vector3();
+
+/** Stretch a unit cylinder between two points and point it along them. */
+function placeCylinder(mesh, from, to, radius) {
+  scratchA.set(from[0], from[1], from[2]);
+  scratchB.set(to[0], to[1], to[2]).sub(scratchA);
+
+  const length = scratchB.length();
+  if (length < 1e-6) {
+    mesh.visible = false;
+    return;
+  }
+  mesh.visible = true;
+  mesh.position.copy(scratchA).addScaledVector(scratchB, 0.5);
+  mesh.scale.set(radius, length, radius);
+  mesh.quaternion.setFromUnitVectors(UP, scratchB.normalize());
+}
+
+// ---------------------------------------------------------------------------
+// Target marker
+// ---------------------------------------------------------------------------
+const targetMesh = new THREE.Mesh(
+  new THREE.SphereGeometry(0.045, 24, 18),
+  new THREE.MeshStandardMaterial({ color: COLOUR.target, emissive: COLOUR.target, emissiveIntensity: 0.35, roughness: 0.3 })
+);
+armGroup.add(targetMesh);
+
+const halo = new THREE.Mesh(
+  new THREE.SphereGeometry(0.075, 20, 14),
+  new THREE.MeshBasicMaterial({ color: COLOUR.target, transparent: true, opacity: 0.14 })
+);
+targetMesh.add(halo);
+
+const target = new THREE.Vector3(0.42, 0.72, 0.34);
+
+// ---------------------------------------------------------------------------
+// Workspace cloud and trace
+// ---------------------------------------------------------------------------
+const CLOUD_POINTS = 3000;
+const cloudPositions = new Float32Array(CLOUD_POINTS * 3);
+const cloudGeometry = new THREE.BufferGeometry();
+cloudGeometry.setAttribute("position", new THREE.BufferAttribute(cloudPositions, 3));
+const cloud = new THREE.Points(
+  cloudGeometry,
+  new THREE.PointsMaterial({ color: 0x7a7263, size: 0.009, transparent: true, opacity: 0.4, sizeAttenuation: true })
+);
+cloud.visible = false;
+armGroup.add(cloud);
+
+// Sample the reachable set once, at startup: random joint angles, forward
+// kinematics, keep the tool position. Cheap, and it shows the shape of the
+// workspace better than any analytic envelope would.
+(function buildWorkspaceCloud() {
+  for (let i = 0; i < CLOUD_POINTS; i++) {
+    const pose = JOINTS.map((_, j) => LIMITS[j][0] + Math.random() * (LIMITS[j][1] - LIMITS[j][0]));
+    const p = forward(pose).position;
+    cloudPositions[i * 3] = p[0];
+    cloudPositions[i * 3 + 1] = p[1];
+    cloudPositions[i * 3 + 2] = p[2];
+  }
+  cloudGeometry.attributes.position.needsUpdate = true;
+})();
+
+const TRACE_POINTS = 1400;
+const tracePositions = new Float32Array(TRACE_POINTS * 3);
+const traceGeometry = new THREE.BufferGeometry();
+traceGeometry.setAttribute("position", new THREE.BufferAttribute(tracePositions, 3));
+traceGeometry.setDrawRange(0, 0);
+const traceLine = new THREE.Line(
+  traceGeometry,
+  new THREE.LineBasicMaterial({ color: COLOUR.trace, transparent: true, opacity: 0.8 })
+);
+armGroup.add(traceLine);
+let traceCount = 0;
+
+// ---------------------------------------------------------------------------
+// State
+// ---------------------------------------------------------------------------
+const state = {
+  angles: homePose(),
+  solver: solveDLS,
+  solverName: "DLS",
+  follow: true,
+  trace: false,
+  workspace: false,
+  sweep: false,
+  sweepAngle: 0,
+  lastResult: { error: 0, iterations: 0 },
+};
+
+// ---------------------------------------------------------------------------
+// UI
+// ---------------------------------------------------------------------------
+const jointRows = document.getElementById("joint-rows");
+const jointCells = JOINTS.map((joint) => {
+  const row = document.createElement("tr");
+  row.className = "joint";
+  const name = document.createElement("td");
+  name.textContent = joint.name;
+  const value = document.createElement("td");
+  value.textContent = "0.0°";
+  row.append(name, value);
+  jointRows.append(row);
+  return value;
+});
+
+const sliderPanel = document.getElementById("slider-panel");
+const sliderInputs = JOINTS.map((joint, i) => {
+  const wrap = document.createElement("div");
+  wrap.className = "slider";
+
+  const name = document.createElement("span");
+  name.textContent = joint.name;
+
+  const input = document.createElement("input");
+  input.type = "range";
+  input.min = String(joint.min);
+  input.max = String(joint.max);
+  input.step = "0.5";
+  input.value = "0";
+
+  const out = document.createElement("output");
+  out.textContent = "0°";
+
+  input.addEventListener("input", () => {
+    // Touching a slider means the user is driving; stop chasing the target.
+    state.angles[i] = degToRad(Number(input.value));
+    setFollow(false);
+  });
+
+  wrap.append(name, input, out);
+  sliderPanel.append(wrap);
+  return { input, out };
+});
+
+const buttons = {
+  solver: document.getElementById("btn-solver"),
+  follow: document.getElementById("btn-follow"),
+  trace: document.getElementById("btn-trace"),
+  workspace: document.getElementById("btn-workspace"),
+  sweep: document.getElementById("btn-sweep"),
+  reset: document.getElementById("btn-reset"),
+};
+
+function setFollow(on) {
+  state.follow = on;
+  buttons.follow.setAttribute("aria-pressed", String(on));
+  buttons.follow.querySelector("span").textContent = on ? "on" : "off";
+}
+
+function setTrace(on) {
+  state.trace = on;
+  buttons.trace.setAttribute("aria-pressed", String(on));
+  buttons.trace.querySelector("span").textContent = on ? "on" : "off";
+  if (!on) {
+    traceCount = 0;
+    traceGeometry.setDrawRange(0, 0);
+  }
+}
+
+function setWorkspace(on) {
+  state.workspace = on;
+  cloud.visible = on;
+  buttons.workspace.setAttribute("aria-pressed", String(on));
+  buttons.workspace.querySelector("span").textContent = on ? "on" : "off";
+}
+
+function setSweep(on) {
+  state.sweep = on;
+  buttons.sweep.setAttribute("aria-pressed", String(on));
+  buttons.sweep.querySelector("span").textContent = on ? "on" : "off";
+  if (on) setFollow(true);
+}
+
+buttons.solver.addEventListener("click", () => {
+  const useDLS = state.solverName === "DLS";
+  state.solver = useDLS ? solveCCD : solveDLS;
+  state.solverName = useDLS ? "CCD" : "DLS";
+  buttons.solver.querySelector("span").textContent = state.solverName;
+});
+
+buttons.follow.addEventListener("click", () => setFollow(!state.follow));
+buttons.trace.addEventListener("click", () => setTrace(!state.trace));
+buttons.workspace.addEventListener("click", () => setWorkspace(!state.workspace));
+buttons.sweep.addEventListener("click", () => setSweep(!state.sweep));
+buttons.reset.addEventListener("click", () => {
+  state.angles = homePose();
+  setFollow(false);
+  setSweep(false);
+});
+
+// ---------------------------------------------------------------------------
+// Dragging the target
+// ---------------------------------------------------------------------------
+const raycaster = new THREE.Raycaster();
+const pointer = new THREE.Vector2();
+const dragPlane = new THREE.Plane();
+const dragPoint = new THREE.Vector3();
+let dragging = false;
+
+function pointerToRay(event) {
+  pointer.x = (event.clientX / window.innerWidth) * 2 - 1;
+  pointer.y = -(event.clientY / window.innerHeight) * 2 + 1;
+  raycaster.setFromCamera(pointer, camera);
+}
+
+canvas.addEventListener("pointerdown", (event) => {
+  pointerToRay(event);
+  if (raycaster.intersectObject(targetMesh).length === 0) return;
+
+  // Drag on the plane through the target that faces the camera, so the ball
+  // follows the pointer rather than sliding away on a fixed floor plane.
+  const normal = camera.getWorldDirection(new THREE.Vector3());
+  dragPlane.setFromNormalAndCoplanarPoint(normal, targetMesh.getWorldPosition(new THREE.Vector3()));
+  dragging = true;
+  controls.enabled = false;
+  canvas.setPointerCapture(event.pointerId);
+  setSweep(false);
+});
+
+canvas.addEventListener("pointermove", (event) => {
+  if (!dragging) return;
+  pointerToRay(event);
+  if (!raycaster.ray.intersectPlane(dragPlane, dragPoint)) return;
+
+  // The drag happens in world space; the solver thinks in arm space.
+  armGroup.updateMatrixWorld();
+  const local = armGroup.worldToLocal(dragPoint.clone());
+
+  // Keep the target inside the arm's reach: an unreachable target is a fair
+  // thing to show, but the demo is more useful when it stays solvable.
+  if (local.length() > MAX_REACH) local.setLength(MAX_REACH);
+  target.copy(local);
+  setFollow(true);
+});
+
+function endDrag(event) {
+  if (!dragging) return;
+  dragging = false;
+  controls.enabled = true;
+  if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
+}
+canvas.addEventListener("pointerup", endDrag);
+canvas.addEventListener("pointercancel", endDrag);
+
+// ---------------------------------------------------------------------------
+// Frame loop
+// ---------------------------------------------------------------------------
+const errorCell = document.getElementById("v-error");
+const dexterityCell = document.getElementById("v-dexterity");
+const iterationsCell = document.getElementById("v-iterations");
+const statusLine = document.getElementById("status");
+
+let hudTimer = 0;
+const clock = new THREE.Clock();
+
+function updateHud(result, dexterity) {
+  const errorMm = result.error * 1000;
+  errorCell.textContent = `${errorMm.toFixed(1)} mm`;
+  dexterityCell.textContent = dexterity.toFixed(3);
+  iterationsCell.textContent = String(result.iterations);
+
+  JOINTS.forEach((_, i) => {
+    const degrees = radToDeg(state.angles[i]);
+    jointCells[i].textContent = `${degrees.toFixed(1)}°`;
+    sliderInputs[i].input.value = String(degrees);
+    sliderInputs[i].out.textContent = `${degrees.toFixed(0)}°`;
+  });
+
+  const solved = errorMm < 1.5;
+  statusLine.textContent = solved
+    ? "target reached"
+    : `residual ${errorMm.toFixed(0)} mm — out of reach or against a limit`;
+  statusLine.classList.toggle("warn", !solved);
+}
+
+function animate() {
+  requestAnimationFrame(animate);
+
+  const delta = Math.min(clock.getDelta(), 0.05);
+
+  // Sweep mode walks the target around a circle to show the arm tracking a
+  // moving point rather than a static one.
+  if (state.sweep) {
+    state.sweepAngle += delta * 0.9;
+    const radius = 0.46;
+    target.set(
+      Math.cos(state.sweepAngle) * radius,
+      0.62 + Math.sin(state.sweepAngle * 2.1) * 0.16,
+      Math.sin(state.sweepAngle) * radius
+    );
+    setFollow(true);
+  }
+
+  let result = { error: 0, iterations: 0 };
+
+  if (state.follow) {
+    // A handful of iterations per frame keeps the motion smooth: the arm
+    // converges over a few frames instead of snapping.
+    result = state.solver(target.toArray(), state.angles, { iterations: 14, gain: 0.7 });
+    state.angles = result.angles;
+  } else {
+    result = { error: solveError(), iterations: 0 };
+  }
+
+  state.lastResult = result;
+
+  // --- draw the arm ---
+  const { joints, position } = forward(state.angles);
+
+  placeCylinder(baseMesh, [0, 0, 0], joints[0].position, 0.075);
+
+  for (let i = 0; i < joints.length; i++) {
+    const from = joints[i].position;
+    const to = i + 1 < joints.length ? joints[i + 1].position : position;
+    const radius = i === 0 ? 0.052 : 0.042 - i * 0.003;
+    placeCylinder(linkMeshes[i], from, to, Math.max(radius, 0.022));
+
+    jointMeshes[i].position.set(from[0], from[1], from[2]);
+    jointMeshes[i].scale.setScalar(i === 0 ? 0.062 : 0.048 - i * 0.003);
+  }
+
+  toolMesh.position.set(position[0], position[1], position[2]);
+  targetMesh.position.copy(target);
+
+  // --- trace ---
+  if (state.trace) {
+    if (traceCount < TRACE_POINTS) {
+      tracePositions.set(position, traceCount * 3);
+      traceCount++;
+      traceGeometry.setDrawRange(0, traceCount);
+      traceGeometry.attributes.position.needsUpdate = true;
+    }
+  }
+
+  // --- readouts, throttled: DOM writes every frame are wasteful ---
+  hudTimer += delta;
+  if (hudTimer > 0.1) {
+    hudTimer = 0;
+    updateHud(result, manipulability(state.angles));
+  }
+
+  controls.update();
+  renderer.render(scene, camera);
+}
+
+function solveError() {
+  const p = forward(state.angles).position;
+  return Math.hypot(p[0] - target.x, p[1] - target.y, p[2] - target.z);
+}
+
+window.addEventListener("resize", () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+setFollow(true);
+animate();
+</script>
+</body>
+</html>
