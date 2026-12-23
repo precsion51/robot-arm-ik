@@ -258,9 +258,8 @@ function solve3(matrix, vector) {
  * singularity: without it the pseudo-inverse explodes and the arm thrashes,
  * with it the solver takes a smaller, well-behaved step instead.
  *
- * This is the solver the demo runs, because it converges from almost any seed
- * and tracks a moving target smoothly — a 100% solve rate over 2000 random
- * targets in verify.js, in about 16 iterations.
+ * This is the default solver. See results.md for a reproducible comparison
+ * from the home pose; convergence depends on the target, limits and seed.
  */
 export function solveDLS(target, seed, options = {}) {
   const maxIterations = options.iterations ?? 120;
@@ -373,7 +372,7 @@ export function solveCCD(target, seed, options = {}) {
       // Direction of rotation: the sign of the cross product along the axis.
       const cross = [
         from[1] * to[2] - from[2] * to[1],
-        from[0] * to[2] - from[2] * to[0],
+        from[2] * to[0] - from[0] * to[2],
         from[0] * to[1] - from[1] * to[0],
       ];
       const sign = cross[0] * axis[0] + cross[1] * axis[1] + cross[2] * axis[2];

@@ -1,11 +1,16 @@
 {
   "name": "robot-arm-ik",
   "version": "1.0.0",
-  "description": "Interactive 6-axis arm with cyclic coordinate descent inverse kinematics, plus an offline verifier",
+  "description": "Interactive six-axis robot arm with damped least-squares and cyclic coordinate descent inverse kinematics",
   "type": "module",
   "scripts": {
     "verify": "node verify.js",
-    "serve": "python3 -m http.server 8000"
+    "serve": "python3 -m http.server 8000",
+    "test": "node verify.js"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  }
 }

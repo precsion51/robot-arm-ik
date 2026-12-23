@@ -25,8 +25,7 @@ Three.js from a CDN for the rendering.
 - **Workspace** shows 3,000 sampled tool positions — the reachable set, drawn
   from the forward kinematics rather than an envelope formula.
 - **Solver** switches between damped least squares and cyclic coordinate
-  descent. Watch the arm fail to reach with CCD and then succeed with DLS: that
-  comparison is the point of the whole project.
+  descent. Compare how the two iterative methods converge on the same target.
 - The readout shows joint angles, residual error in millimetres, iteration
   count, and manipulability — which collapses towards zero as the arm
   approaches a singularity.
@@ -58,24 +57,23 @@ away, and asks each solver to find its way back from the home position:
 
 | Measure | Damped least squares | Cyclic coordinate descent |
 | --- | --- | --- |
-| Solved to 1 mm | **99.8%** | 25.1% |
-| Median position error | **0.071 mm** | 130 mm |
-| Mean iterations | **17.3** | 97.9 |
+| Solved to 1 mm | **99.8%** | 92.3% |
+| Median position error | **0.071 mm** | 0.083 mm |
+| Mean iterations | **17.3** | 31.7 |
 
 ```bash
 node verify.js     # rewrites results.md
 ```
 
-**Why the gap.** CCD rotates one joint at a time towards the target, so it is
-greedy: from a straight-arm start it walks the shoulder into its stop while a
-valid solution sits in another branch. DLS asks a better question each
-iteration — what is the *smallest* joint change that closes the gap, given how
-the tool responds to every joint at once. That is the Jacobian, and its damped
-pseudo-inverse gives the answer.
+**Reading the comparison.** Both solvers receive the same 2,000 reachable targets,
+start from the home pose, and have a limit of 120 iterations. The target seed is
+fixed at `20261212`. DLS solved more of this synthetic target set; that result
+is not a guarantee for other geometries or seeds. Both methods can stall at
+joint limits or local minima. See [the complete results](results.md), including
+worst-case errors, before choosing a solver.
 
-The damping matters near singularities. Without it, the pseudo-inverse blows up
-as the Jacobian loses rank and the arm thrashes; with `λ = 0.08` it takes a
-smaller, well-behaved step and keeps converging.
+The damping term regularizes the DLS update near singularities; it does not
+remove the arm's physical singularities.
 
 ## How it is put together
 
@@ -116,3 +114,12 @@ Stated plainly, because a demo that looks finished is easy to over-read:
 
 MIT — see [LICENSE](LICENSE). Three.js is loaded from unpkg under its own MIT
 licence.
+
+## Reuse and contributions
+
+The project is MIT licensed. `ik.js` is a standalone ES module with no runtime
+package dependencies. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, checks,
+and useful contributions, and [CHANGELOG.md](CHANGELOG.md) for recent changes.
+
+This is an educational simulation, not a hardware controller. The browser demo
+loads Three.js from a CDN and therefore needs internet access.
