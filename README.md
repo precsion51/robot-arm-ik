@@ -3,6 +3,9 @@
 An interactive 6-axis robot arm that solves its own joint angles. Drag the
 target ball and the arm follows it, in real time, inside real joint limits.
 
+**Live demo:** <https://precsion51.github.io/robot-arm-ik/> — runs in the
+browser, nothing to install.
+
 ![The demo](images/demo.png)
 
 **Open `index.html` through a local server** (module imports do not load from
@@ -94,6 +97,20 @@ normally described, and Three.js is Y-up. The arm lives inside a single group
 rotated −90° about X, so positions stay in arm coordinates everywhere and only
 the pointer is converted, once per drag.
 
+## Run the checks
+
+The verifier needs Node.js 22 or later (the version in `package.json` and in
+CI). There is nothing to install: `ik.js` and `verify.js` have no dependencies.
+
+```bash
+npm test      # same as `node verify.js`; rewrites results.md
+```
+
+The [Verify kinematics](.github/workflows/verify.yml) workflow runs `npm test`
+on every push and pull request, then fails if the committed `results.md` does
+not match what the verifier produces. So the table above and `results.md` stay
+in step with the code.
+
 ## Limitations
 
 Stated plainly, because a demo that looks finished is easy to over-read:
@@ -120,6 +137,8 @@ licence.
 The project is MIT licensed. `ik.js` is a standalone ES module with no runtime
 package dependencies. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, checks,
 and useful contributions, and [CHANGELOG.md](CHANGELOG.md) for recent changes.
+Bug reports, independent numerical checks and documentation fixes are welcome
+through issues and pull requests; run `npm test` before opening a pull request.
 
 This is an educational simulation, not a hardware controller. The browser demo
 loads Three.js from a CDN and therefore needs internet access.

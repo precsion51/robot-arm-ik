@@ -12,7 +12,9 @@ npm test
 python3 -m http.server 8000
 ```
 
-Open http://localhost:8000. The demo needs internet access for Three.js.
+Open http://localhost:8000. The demo needs internet access for Three.js. The
+same files are published at https://precsion51.github.io/robot-arm-ik/, so you
+can compare a change against the live demo.
 
 ## Before opening a pull request
 
